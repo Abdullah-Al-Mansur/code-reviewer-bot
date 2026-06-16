@@ -1,0 +1,79 @@
+name: AI Code Reviewer
+
+on:
+  # Trigger when someone explicitly requests your review.
+  pull_request_review_requested:
+    types: [requested]
+
+  # Manual trigger from the Actions tab — useful for re-reviewing a PR
+  # after a force-push or for first-time setup testing.
+  workflow_dispatch:
+    inputs:
+      owner:
+        description: "Repo owner"
+        required: true
+      repo:
+        description: "Repo name"
+        required: true
+      number:
+        description: "PR number"
+        required: true
+        type: number
+
+# Cancel any in-progress review run for the same PR (e.g. after a force-push)
+# to avoid double-posting.
+concurrency:
+  group: code-reviewer-${{ github.event.pull_request.number || inputs.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+  # We DO NOT use the default GITHUB_TOKEN — the reviewer uses its own GitHub
+  # App credentials (see `secrets.GITHUB_APP_ID` etc.). The permissions block
+  # above is only for what the workflow itself needs to do (e.g. checking out).
+
+jobs:
+  review:
+    name: Review PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build reviewer
+        run: |
+          go build -o ./bin/reviewer ./cmd/reviewer
+          chmod +x ./bin/reviewer
+
+      - name: Run reviewer
+        env:
+          # --- GitHub App credentials (configure these in Settings → Secrets) ---
+          GITHUB_APP_ID: ${{ secrets.GITHUB_APP_ID }}
+          GITHUB_APP_PRIVATE_KEY: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
+          GITHUB_INSTALLATION_ID: ${{ secrets.GITHUB_INSTALLATION_ID }}
+
+          # --- LLM ---
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REVIEWER_MODEL: ${{ vars.REVIEWER_MODEL || 'gpt-5.1' }}
+
+          # --- Filter (only review PRs where this user is the requested reviewer) ---
+          REVIEWER_LOGIN: ${{ vars.REVIEWER_LOGIN || 'Abdullah-Al-Mansur' }}
+
+          # --- Review policy ---
+          REVIEWER_MAX_INLINE: ${{ vars.REVIEWER_MAX_INLINE || '20' }}
+          REVIEWER_MAX_FILES: ${{ vars.REVIEWER_MAX_FILES || '50' }}
+          REVIEWER_SKIP_DRAFT: ${{ vars.REVIEWER_SKIP_DRAFT || 'true' }}
+          REVIEWER_POST_SUMMARY: ${{ vars.REVIEWER_POST_SUMMARY || 'true' }}
+          REVIEWER_PRIORITIES: ${{ vars.REVIEWER_PRIORITIES || 'P0,P1,P2,P3' }}
+
+          # --- GitHub-supplied (for normal trigger) ---
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+
+          # When invoked via workflow_dispatch, override the event so the
+          # main code path picks it up.
+          GITHUB_EVENT_NAME_OVERRIDE: ${{ github.event_name }}
+        run: ./bin/reviewer

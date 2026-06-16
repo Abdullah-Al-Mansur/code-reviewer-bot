@@ -1,0 +1,71 @@
+name: 'AI Code Reviewer (Go)'
+description: 'Reviews a PR with an LLM and posts inline comments. Triggers on pull_request_review_requested.'
+author: 'Abdullah-Al-Mansur'
+
+inputs:
+  github_app_id:
+    description: 'GitHub App ID. Required.'
+    required: true
+  github_app_private_key:
+    description: 'GitHub App private key (PEM). Required.'
+    required: true
+  github_installation_id:
+    description: 'GitHub App installation ID for the target repo. Required.'
+    required: true
+  openai_api_key:
+    description: 'OpenAI API key. Required.'
+    required: true
+  reviewer_login:
+    description: 'Only review PRs where this login is the requested reviewer. Empty = review all.'
+    required: false
+    default: ''
+  model:
+    description: 'OpenAI model. Default: gpt-5.1.'
+    required: false
+    default: 'gpt-5.1'
+  max_inline_comments:
+    description: 'Cap on inline comments per PR.'
+    required: false
+    default: '20'
+  max_files:
+    description: 'Cap on files included in the review prompt.'
+    required: false
+    default: '50'
+  skip_draft:
+    description: 'Skip draft PRs.'
+    required: false
+    default: 'true'
+  post_summary:
+    description: 'Post a top-level PR summary comment.'
+    required: false
+    default: 'true'
+  priorities:
+    description: 'Comma-separated priorities to post (P0,P1,P2,P3).'
+    required: false
+    default: 'P0,P1,P2,P3'
+
+runs:
+  using: 'composite'
+  steps:
+    - uses: actions/setup-go@v5
+      with:
+        go-version: '1.22'
+    - shell: bash
+      run: go build -o ${{ github.action_path }}/bin/reviewer ./cmd/reviewer
+    - shell: bash
+      env:
+        GITHUB_APP_ID: ${{ inputs.github_app_id }}
+        GITHUB_APP_PRIVATE_KEY: ${{ inputs.github_app_private_key }}
+        GITHUB_INSTALLATION_ID: ${{ inputs.github_installation_id }}
+        OPENAI_API_KEY: ${{ inputs.openai_api_key }}
+        REVIEWER_LOGIN: ${{ inputs.reviewer_login }}
+        REVIEWER_MODEL: ${{ inputs.model }}
+        REVIEWER_MAX_INLINE: ${{ inputs.max_inline_comments }}
+        REVIEWER_MAX_FILES: ${{ inputs.max_files }}
+        REVIEWER_SKIP_DRAFT: ${{ inputs.skip_draft }}
+        REVIEWER_POST_SUMMARY: ${{ inputs.post_summary }}
+        REVIEWER_PRIORITIES: ${{ inputs.priorities }}
+        GITHUB_EVENT_NAME: ${{ github.event_name }}
+        GITHUB_EVENT_PATH: ${{ github.event_path }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+      run: ${{ github.action_path }}/bin/reviewer

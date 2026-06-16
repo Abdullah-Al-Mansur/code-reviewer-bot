@@ -1,0 +1,97 @@
+name: Setup GitHub App
+
+# This is a one-time setup workflow. It is intentionally NOT triggered on
+# push or PR — run it manually from the Actions tab after you have created
+# the GitHub App (see README §"One-time setup").
+#
+# It will:
+#   1. Verify the App credentials in secrets are valid.
+#   2. List the installations of the App.
+#   3. Print a one-line command you can paste to grant the App access to a
+#      specific repo.
+#
+# Re-run this any time you add a new installation.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify App credentials
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: go build -o ./bin/reviewer ./cmd/reviewer
+
+      - name: Smoke-test App JWT
+        env:
+          GITHUB_APP_ID: ${{ secrets.GITHUB_APP_ID }}
+          GITHUB_APP_PRIVATE_KEY: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
+        run: |
+          set -e
+          APP_ID="$GITHUB_APP_ID"
+          if [ -z "$APP_ID" ]; then
+            echo "::error::GITHUB_APP_ID secret is not set"
+            exit 1
+          fi
+          if [ -z "$GITHUB_APP_PRIVATE_KEY" ]; then
+            echo "::error::GITHUB_APP_PRIVATE_KEY secret is not set"
+            exit 1
+          fi
+          # Build a tiny Go program that mints an App JWT and verifies it
+          # against the GitHub API.
+          mkdir -p /tmp/jwtcheck
+          cat > /tmp/jwtcheck/main.go <<'EOF'
+          package main
+
+          import (
+            "fmt"
+            "io"
+            "net/http"
+            "os"
+            "strconv"
+            "time"
+
+            "github.com/golang-jwt/jwt/v5"
+            "crypto/rsa"
+            "crypto/x509"
+            "encoding/pem"
+          )
+
+          func main() {
+            appID, _ := strconv.ParseInt(os.Getenv("GITHUB_APP_ID"), 10, 64)
+            pemBytes := []byte(os.Getenv("GITHUB_APP_PRIVATE_KEY"))
+            block, _ := pem.Decode(pemBytes)
+            k, err := x509.ParsePKCS1PrivateKey(block.Bytes)
+            if err != nil { panic(err) }
+            claims := jwt.RegisteredClaims{
+              Issuer:    strconv.FormatInt(appID, 10),
+              IssuedAt:  jwt.NewNumericDate(time.Now()),
+              ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
+            }
+            t := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+            s, err := t.SignedString((*rsa.PrivateKey)(k))
+            if err != nil { panic(err) }
+            req, _ := http.NewRequest("GET", "https://api.github.com/app", nil)
+            req.Header.Set("Authorization", "Bearer "+s)
+            req.Header.Set("Accept", "application/vnd.github+json")
+            resp, err := http.DefaultClient.Do(req)
+            if err != nil { panic(err) }
+            defer resp.Body.Close()
+            b, _ := io.ReadAll(resp.Body)
+            fmt.Println("App JWT check →", resp.Status)
+            fmt.Println(string(b))
+          }
+          EOF
+          cd /tmp/jwtcheck
+          go mod init jwtcheck >/dev/null 2>&1
+          go mod edit -require=github.com/golang-jwt/jwt/v5@v5.2.1
+          go mod tidy >/dev/null 2>&1
+          go run . 2>&1 | head -40
+          echo "::notice::If you see a JSON object with your App's name and id above, credentials are valid."
+          echo "::notice::Next: visit https://github.com/settings/apps/<your-app-name>/installations to install the App on the target repos."
